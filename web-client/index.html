@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>RemoteDroid Web Client</title>
   <link rel="stylesheet" href="style.css" />
 </head>
@@ -11,6 +11,7 @@
     <header class="topbar">
       <h1>RemoteDroid</h1>
       <div class="status-badges">
+        <span id="kbdBadge" class="badge kbd-off">直接入力: OFF（画面クリックで有効）</span>
         <span id="connBadge" class="badge offline">未接続</span>
         <span id="metaInfo" class="meta">解像度: -- | FPS: --</span>
       </div>
@@ -49,8 +50,8 @@
         </section>
 
         <section class="card">
-          <h2>テキスト入力送信（日本語対応）</h2>
-          <textarea id="textInput" rows="3" placeholder="スマホに入力したい文字を入力（入力欄をタップしてフォーカスしてから送信）"></textarea>
+          <h2>テキスト一括送信（長文用）</h2>
+          <textarea id="textInput" rows="3" placeholder="長文をまとめて入力したい場合はこちら（キャンバス選択中は直接タイピングも可能）"></textarea>
           <label class="checkbox-row">
             <input id="submitEnter" type="checkbox" />
             送信後にEnter（検索/確定）を押す
@@ -71,13 +72,22 @@
 
       <section class="stage-container">
         <div class="canvas-wrapper" id="canvasWrapper">
-          <canvas id="screenCanvas" width="540" height="960"></canvas>
+          <canvas id="screenCanvas" width="540" height="960" tabindex="0"></canvas>
+          <textarea
+            id="imeProxy"
+            class="ime-proxy"
+            autocomplete="off"
+            autocorrect="off"
+            autocapitalize="off"
+            spellcheck="false"
+            aria-label="物理キーボード直接入力プロキシ"
+          ></textarea>
           <div id="overlayMessage" class="overlay">
             左のパネルからルームIDとパスコードを入力して接続してください
           </div>
         </div>
         <div class="hint-bar">
-          クリック: タップ ／ 0.45秒以上押下: 長押し ／ ドラッグ: スワイプ
+          クリック/タッチ: タップ ／ 長押し(0.45秒+): ロングタップ ／ ドラッグ: スワイプ ／ ホイール: スクロール ／ 画面クリック後: 直接キーボード入力（Enter/BS/矢印/Esc対応）
         </div>
       </section>
     </main>
