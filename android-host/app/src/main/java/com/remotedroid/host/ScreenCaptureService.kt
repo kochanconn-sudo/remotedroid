@@ -84,8 +84,8 @@ class ScreenCaptureService : Service() {
     @Volatile private var jpegQuality = 55
     @Volatile private var captureScale = 0.5f
 
-    private var realWidth = 1080
-    private var realHeight = 1920
+    @Volatile private var realWidth = 1080
+    @Volatile private var realHeight = 1920
     private var densityDpi = 320
     private var captureWidth = 540
     private var captureHeight = 960
@@ -323,6 +323,22 @@ class ScreenCaptureService : Service() {
         }, 3000L)
     }
 
+    private fun toPixelX(json: JSONObject, normKey: String, absKey: String): Float {
+        return if (json.has(normKey)) {
+            (json.optDouble(normKey, 0.5).toFloat().coerceIn(0f, 1f)) * realWidth
+        } else {
+            json.optDouble(absKey, -1.0).toFloat()
+        }
+    }
+
+    private fun toPixelY(json: JSONObject, normKey: String, absKey: String): Float {
+        return if (json.has(normKey)) {
+            (json.optDouble(normKey, 0.5).toFloat().coerceIn(0f, 1f)) * realHeight
+        } else {
+            json.optDouble(absKey, -1.0).toFloat()
+        }
+    }
+
     private fun handleControlMessage(text: String) {
         val json = try {
             JSONObject(text)
@@ -349,29 +365,47 @@ class ScreenCaptureService : Service() {
                 updateStatus(if (online) "接続済み（PC閲覧中）" else "PC切断・待機中（ルーム: $roomId）")
             }
             "tap" -> {
-                val x = json.optDouble("x", -1.0).toFloat()
-                val y = json.optDouble("y", -1.0).toFloat()
+                val x = toPixelX(json, "nx", "x")
+                val y = toPixelY(json, "ny", "y")
                 if (x >= 0f && y >= 0f) service?.performTap(x, y)
             }
             "long_press" -> {
-                val x = json.optDouble("x", -1.0).toFloat()
-                val y = json.optDouble("y", -1.0).toFloat()
+                val x = toPixelX(json, "nx", "x")
+                val y = toPixelY(json, "ny", "y")
                 val duration = json.optLong("duration", 650L)
                 if (x >= 0f && y >= 0f) service?.performLongPress(x, y, duration)
             }
             "swipe" -> {
-                val x1 = json.optDouble("x1", -1.0).toFloat()
-                val y1 = json.optDouble("y1", -1.0).toFloat()
-                val x2 = json.optDouble("x2", -1.0).toFloat()
-                val y2 = json.optDouble("y2", -1.0).toFloat()
                 val duration = json.optLong("duration", 300L)
-                if (x1 >= 0f && y1 >= 0f && x2 >= 0f && y2 >= 0f) {
-                    service?.performSwipe(x1, y1, x2, y2, duration)
+                val pointsArray = json.optJSONArray("points")
+                if (pointsArray != null && pointsArray.length() >= 2) {
+                    val pixelPoints = ArrayList<Pair<Float, Float>>(pointsArray.length())
+                    for (i in 0 until pointsArray.length()) {
+                        val pt = pointsArray.optJSONObject(i) ?: continue
+                        val px = pt.optDouble("nx", 0.5).toFloat().coerceIn(0f, 1f) * realWidth
+                        val py = pt.optDouble("ny", 0.5).toFloat().coerceIn(0f, 1f) * realHeight
+                        pixelPoints.add(px to py)
+                    }
+                    if (pixelPoints.size >= 2) {
+                        service?.performSwipePath(pixelPoints, duration)
+                    }
+                } else {
+                    val x1 = toPixelX(json, "nx1", "x1")
+                    val y1 = toPixelY(json, "ny1", "y1")
+                    val x2 = toPixelX(json, "nx2", "x2")
+                    val y2 = toPixelY(json, "ny2", "y2")
+                    if (x1 >= 0f && y1 >= 0f && x2 >= 0f && y2 >= 0f) {
+                        service?.performSwipePath(listOf(x1 to y1, x2 to y2), duration)
+                    }
                 }
             }
             "nav" -> {
                 val action = json.optString("action", "")
                 if (action.isNotEmpty()) service?.performNavigation(action)
+            }
+            "key" -> {
+                val key = json.optString("key", "")
+                if (key.isNotEmpty()) service?.performKeyAction(key, realWidth, realHeight)
             }
             "text" -> {
                 val input = json.optString("text", "")
