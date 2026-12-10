@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RemoteDroid Web Client</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <h1>RemoteDroid</h1>
+      <div class="status-badges">
+        <span id="connBadge" class="badge offline">未接続</span>
+        <span id="metaInfo" class="meta">解像度: -- | FPS: --</span>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <aside class="sidebar">
+        <section class="card">
+          <h2>接続設定</h2>
+          <label for="serverUrl">リレーサーバー URL</label>
+          <input id="serverUrl" type="text" placeholder="wss://your-app.onrender.com/ws" />
+
+          <label for="roomId">ルーム ID</label>
+          <input id="roomId" type="text" placeholder="android-XXXX" />
+
+          <label for="passcode">認証パスコード</label>
+          <input id="passcode" type="password" placeholder="スマホ側に表示されたコード" />
+
+          <div class="btn-row">
+            <button id="btnConnect" class="primary">接続</button>
+            <button id="btnDisconnect" class="danger" disabled>切断</button>
+          </div>
+          <p id="errorBox" class="error-text" role="alert"></p>
+        </section>
+
+        <section class="card">
+          <h2>画質・フレームレート</h2>
+          <label>FPS: <span id="fpsVal">12</span></label>
+          <input id="fpsSlider" type="range" min="2" max="25" value="12" />
+
+          <label>JPEG画質: <span id="qualityVal">55</span>%</label>
+          <input id="qualitySlider" type="range" min="25" max="90" value="55" />
+
+          <label>解像度スケール: <span id="scaleVal">50</span>%</label>
+          <input id="scaleSlider" type="range" min="30" max="100" step="10" value="50" />
+        </section>
+
+        <section class="card">
+          <h2>テキスト入力送信（日本語対応）</h2>
+          <textarea id="textInput" rows="3" placeholder="スマホに入力したい文字を入力（入力欄をタップしてフォーカスしてから送信）"></textarea>
+          <label class="checkbox-row">
+            <input id="submitEnter" type="checkbox" />
+            送信後にEnter（検索/確定）を押す
+          </label>
+          <button id="btnSendText" class="primary full" disabled>テキストを送信</button>
+        </section>
+
+        <section class="card">
+          <h2>システム操作</h2>
+          <div class="nav-grid">
+            <button class="nav-btn" data-nav="back" disabled>◀ 戻る</button>
+            <button class="nav-btn" data-nav="home" disabled>● ホーム</button>
+            <button class="nav-btn" data-nav="recents" disabled>■ 履歴</button>
+            <button class="nav-btn" data-nav="notifications" disabled>🔔 通知</button>
+          </div>
+        </section>
+      </aside>
+
+      <section class="stage-container">
+        <div class="canvas-wrapper" id="canvasWrapper">
+          <canvas id="screenCanvas" width="540" height="960"></canvas>
+          <div id="overlayMessage" class="overlay">
+            左のパネルからルームIDとパスコードを入力して接続してください
+          </div>
+        </div>
+        <div class="hint-bar">
+          クリック: タップ ／ 0.45秒以上押下: 長押し ／ ドラッグ: スワイプ
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

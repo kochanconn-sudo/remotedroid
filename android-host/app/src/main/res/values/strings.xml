@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">RemoteDroid Host</string>
+    <string name="accessibility_service_label">RemoteDroid リモート操作</string>
+    <string name="accessibility_service_description">PCブラウザからのタップ・スワイプ・文字入力を画面に反映するために使用します。</string>
+</resources>
