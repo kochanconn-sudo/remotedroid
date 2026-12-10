@@ -8,6 +8,7 @@
   const btnDisconnect = document.getElementById('btnDisconnect');
   const errorBox = document.getElementById('errorBox');
   const connBadge = document.getElementById('connBadge');
+  const kbdBadge = document.getElementById('kbdBadge');
   const metaInfo = document.getElementById('metaInfo');
   const overlayMessage = document.getElementById('overlayMessage');
 
@@ -25,6 +26,7 @@
 
   const canvas = document.getElementById('screenCanvas');
   const ctx = canvas.getContext('2d');
+  const imeProxy = document.getElementById('imeProxy');
 
   serverUrlInput.value = localStorage.getItem('rd_server_url') || 'wss://your-app.onrender.com/ws';
   roomIdInput.value = localStorage.getItem('rd_room_id') || '';
@@ -39,13 +41,35 @@
   let lastFpsCheck = performance.now();
   let isDecoding = false;
 
+  // ポインター・軌跡状態
   let pointerActive = false;
-  let startScreenX = 0;
-  let startScreenY = 0;
+  let activePointerId = null;
   let startClientX = 0;
   let startClientY = 0;
   let pointerDownTime = 0;
+  let swipePoints = []; // [{ nx, ny }]
   let configDebounceTimer = null;
+
+  // ホイールスクロール合算・間引き
+  let wheelAccumY = 0;
+  let wheelTimer = null;
+
+  // 直接キーボード入力状態
+  let isStageFocused = false;
+  let isImeComposing = false;
+  let justComposed = false;
+
+  const SPECIAL_KEYS = new Set([
+    'Enter',
+    'Backspace',
+    'Escape',
+    'ArrowUp',
+    'ArrowDown',
+    'ArrowLeft',
+    'ArrowRight',
+    'Tab',
+    'Delete'
+  ]);
 
   function setControlsEnabled(enabled) {
     btnConnect.disabled = enabled;
@@ -59,6 +83,13 @@
   function setStatus(online, text) {
     connBadge.textContent = text;
     connBadge.className = `badge ${online ? 'online' : 'offline'}`;
+  }
+
+  function updateKeyboardFocusUi(focused) {
+    isStageFocused = focused;
+    canvas.classList.toggle('focused', focused);
+    kbdBadge.textContent = focused ? '直接入力: ON' : '直接入力: OFF（画面クリックで有効）';
+    kbdBadge.className = `badge ${focused ? 'kbd-on' : 'kbd-off'}`;
   }
 
   function showOverlay(msg) {
@@ -222,66 +253,242 @@
     }
   }
 
-  function mapToDeviceCoords(clientX, clientY) {
+  /**
+   * object-fit: contain による黒帯（余白）を除外し、
+   * 実際の映像領域内の正規化座標 (0.0 〜 1.0) を算出する
+   */
+  function getNormalizedCoords(clientX, clientY) {
     const rect = canvas.getBoundingClientRect();
-    const normX = Math.min(Math.max((clientX - rect.left) / rect.width, 0), 1);
-    const normY = Math.min(Math.max((clientY - rect.top) / rect.height, 0), 1);
+    if (rect.width <= 0 || rect.height <= 0 || canvas.width <= 0 || canvas.height <= 0) {
+      return { nx: 0.5, ny: 0.5, inside: false };
+    }
+
+    const canvasAspect = canvas.width / canvas.height;
+    const rectAspect = rect.width / rect.height;
+
+    let renderWidth;
+    let renderHeight;
+    let offsetX;
+    let offsetY;
+
+    if (rectAspect > canvasAspect) {
+      // 左右に黒帯がある場合
+      renderHeight = rect.height;
+      renderWidth = renderHeight * canvasAspect;
+      offsetX = (rect.width - renderWidth) / 2;
+      offsetY = 0;
+    } else {
+      // 上下に黒帯がある場合
+      renderWidth = rect.width;
+      renderHeight = renderWidth / canvasAspect;
+      offsetX = 0;
+      offsetY = (rect.height - renderHeight) / 2;
+    }
+
+    const localX = clientX - rect.left - offsetX;
+    const localY = clientY - rect.top - offsetY;
+    const inside = localX >= 0 && localX <= renderWidth && localY >= 0 && localY <= renderHeight;
+
+    const nx = Math.min(Math.max(localX / renderWidth, 0), 1);
+    const ny = Math.min(Math.max(localY / renderHeight, 0), 1);
+
     return {
-      x: Math.round(normX * realWidth),
-      y: Math.round(normY * realHeight)
+      nx: Number(nx.toFixed(5)),
+      ny: Number(ny.toFixed(5)),
+      inside
     };
   }
 
+  // 右クリックメニュー・ブラウザジェスチャー無効化
+  canvas.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+  });
+
   canvas.addEventListener('pointerdown', (e) => {
-    if (!isAuthenticated || e.button !== 0) return;
+    e.preventDefault();
+
+    // タブレットでのタッチ操作時は仮想キーボードが勝手に開かないようcanvasにフォーカスし、
+    // マウスクリック時は即座にIME入力できるようimeProxyにフォーカスする
+    if (e.pointerType === 'mouse') {
+      imeProxy.focus({ preventScroll: true });
+    } else {
+      canvas.focus({ preventScroll: true });
+    }
+    updateKeyboardFocusUi(true);
+
+    if (!isAuthenticated || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    if (pointerActive) return;
+
+    const coords = getNormalizedCoords(e.clientX, e.clientY);
+    if (!coords.inside) return;
+
     canvas.setPointerCapture(e.pointerId);
     pointerActive = true;
+    activePointerId = e.pointerId;
     pointerDownTime = performance.now();
     startClientX = e.clientX;
     startClientY = e.clientY;
-    const coords = mapToDeviceCoords(e.clientX, e.clientY);
-    startScreenX = coords.x;
-    startScreenY = coords.y;
+    swipePoints = [{ nx: coords.nx, ny: coords.ny }];
   });
 
-  canvas.addEventListener('pointerup', (e) => {
-    if (!pointerActive || !isAuthenticated) return;
-    pointerActive = false;
-    const elapsed = Math.round(performance.now() - pointerDownTime);
-    const moveDist = Math.hypot(e.clientX - startClientX, e.clientY - startClientY);
-    const endCoords = mapToDeviceCoords(e.clientX, e.clientY);
+  canvas.addEventListener('pointermove', (e) => {
+    if (!pointerActive || e.pointerId !== activePointerId) return;
+    e.preventDefault();
 
-    if (moveDist < 12) {
+    const coords = getNormalizedCoords(e.clientX, e.clientY);
+    const last = swipePoints[swipePoints.length - 1];
+    const dist = Math.hypot(coords.nx - last.nx, coords.ny - last.ny);
+
+    // 細かすぎる揺れを間引きつつ指の軌跡を記録（最大32点）
+    if (dist >= 0.015 && swipePoints.length < 32) {
+      swipePoints.push({ nx: coords.nx, ny: coords.ny });
+    }
+  });
+
+  function finishPointer(e, canceled) {
+    if (!pointerActive || e.pointerId !== activePointerId) return;
+    e.preventDefault();
+    pointerActive = false;
+    activePointerId = null;
+
+    if (canceled || !isAuthenticated) {
+      swipePoints = [];
+      return;
+    }
+
+    const elapsed = Math.round(performance.now() - pointerDownTime);
+    const moveDistPx = Math.hypot(e.clientX - startClientX, e.clientY - startClientY);
+    const endCoords = getNormalizedCoords(e.clientX, e.clientY);
+    const startPt = swipePoints[0];
+
+    if (moveDistPx < 10) {
       if (elapsed >= 450) {
         sendJson({
           type: 'long_press',
-          x: startScreenX,
-          y: startScreenY,
+          nx: startPt.nx,
+          ny: startPt.ny,
           duration: Math.min(elapsed, 2000)
         });
       } else {
         sendJson({
           type: 'tap',
-          x: startScreenX,
-          y: startScreenY
+          nx: startPt.nx,
+          ny: startPt.ny
         });
       }
     } else {
+      const last = swipePoints[swipePoints.length - 1];
+      if (last.nx !== endCoords.nx || last.ny !== endCoords.ny) {
+        swipePoints.push({ nx: endCoords.nx, ny: endCoords.ny });
+      }
       sendJson({
         type: 'swipe',
-        x1: startScreenX,
-        y1: startScreenY,
-        x2: endCoords.x,
-        y2: endCoords.y,
-        duration: Math.min(Math.max(elapsed, 120), 1500)
+        points: swipePoints,
+        duration: Math.min(Math.max(elapsed, 180), 1500)
       });
+    }
+
+    swipePoints = [];
+  }
+
+  canvas.addEventListener('pointerup', (e) => finishPointer(e, false));
+  canvas.addEventListener('pointercancel', (e) => finishPointer(e, true));
+
+  // マウスホイール上下スクロール → 画面中央での上下スワイプ変換
+  canvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    if (!isAuthenticated) return;
+
+    wheelAccumY += e.deltaY;
+    if (wheelTimer) return;
+
+    wheelTimer = setTimeout(() => {
+      const delta = wheelAccumY;
+      wheelAccumY = 0;
+      wheelTimer = null;
+
+      if (Math.abs(delta) < 4) return;
+      // 下にホイール(delta > 0) = 画面を下へスクロール = 指を下から上へスワイプ
+      const step = Math.min(Math.max(Math.abs(delta) / 600, 0.14), 0.35);
+      const y1 = delta > 0 ? 0.5 + step / 2 : 0.5 - step / 2;
+      const y2 = delta > 0 ? 0.5 - step / 2 : 0.5 + step / 2;
+
+      sendJson({
+        type: 'swipe',
+        points: [
+          { nx: 0.5, ny: Number(y1.toFixed(4)) },
+          { nx: 0.5, ny: Number(y2.toFixed(4)) }
+        ],
+        duration: 240
+      });
+    }, 65);
+  }, { passive: false });
+
+  // フォーカス管理（サイドバーの入力欄をクリックした場合は直接入力を解除）
+  document.addEventListener('pointerdown', (e) => {
+    if (e.target !== canvas && e.target !== imeProxy) {
+      updateKeyboardFocusUi(false);
     }
   });
 
-  canvas.addEventListener('pointercancel', () => {
-    pointerActive = false;
+  // キャンバス自身がフォーカスされている状態での物理キーボード入力をプロキシへ橋渡し
+  canvas.addEventListener('keydown', (e) => {
+    if (!isAuthenticated || !isStageFocused) return;
+    if (SPECIAL_KEYS.has(e.key)) {
+      e.preventDefault();
+      sendJson({ type: 'key', key: e.key });
+      return;
+    }
+    if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+      imeProxy.focus({ preventScroll: true });
+    }
   });
 
+  // IMEプロキシによる物理キーボード直接入力（日本語IME確定・特殊キー対応）
+  imeProxy.addEventListener('compositionstart', () => {
+    isImeComposing = true;
+    justComposed = false;
+  });
+
+  imeProxy.addEventListener('compositionend', (e) => {
+    isImeComposing = false;
+    justComposed = true;
+    const text = e.data || imeProxy.value;
+    imeProxy.value = '';
+    if (text && isAuthenticated) {
+      sendJson({ type: 'text', text, submit: false });
+    }
+    setTimeout(() => {
+      justComposed = false;
+    }, 0);
+  });
+
+  imeProxy.addEventListener('input', (e) => {
+    if (isImeComposing || e.isComposing) return;
+    if (justComposed) {
+      imeProxy.value = '';
+      justComposed = false;
+      return;
+    }
+    const text = imeProxy.value;
+    imeProxy.value = '';
+    if (text && isAuthenticated) {
+      sendJson({ type: 'text', text, submit: false });
+    }
+  });
+
+  imeProxy.addEventListener('keydown', (e) => {
+    if (!isAuthenticated || !isStageFocused) return;
+    if (isImeComposing || e.isComposing || e.keyCode === 229) return;
+
+    if (SPECIAL_KEYS.has(e.key)) {
+      e.preventDefault();
+      imeProxy.value = '';
+      sendJson({ type: 'key', key: e.key });
+    }
+  });
+
+  // システムナビゲーションボタン
   navButtons.forEach((btn) => {
     btn.addEventListener('click', () => {
       const action = btn.getAttribute('data-nav');
@@ -291,6 +498,7 @@
     });
   });
 
+  // サイドバーの長文テキスト送信フォーム
   function sendText() {
     const text = textInput.value;
     if (!text) return;
